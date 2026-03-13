@@ -46,15 +46,15 @@ class CompassDial extends StatelessWidget {
                   fit: BoxFit.contain,
                 ),
               ),
+
+              // Container(
+              //   width: 14,
+              //   height: 14,
+              //   decoration: const BoxDecoration(
+              //     color: Color(0xFFFFB703),
+              //     shape: BoxShape.circle,
             ),
           ),
-
-          // Container(
-          //   width: 14,
-          //   height: 14,
-          //   decoration: const BoxDecoration(
-          //     color: Color(0xFFFFB703),
-          //     shape: BoxShape.circle,
         ],
       ),
     );

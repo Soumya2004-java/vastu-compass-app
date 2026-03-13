@@ -58,6 +58,13 @@ class _FlowScreenState extends State<FlowScreen> {
   List<Offset> _manualDiagonalPoints = <Offset>[];
   final List<List<Offset>> _manualPointsUndoStack = <List<Offset>>[];
   final List<List<Offset>> _manualPointsRedoStack = <List<Offset>>[];
+  static const List<Color> _stepAccents = <Color>[
+    Color(0xFF4FC3F7),
+    Color(0xFFFFB74D),
+    Color(0xFF81C784),
+    Color(0xFFBA68C8),
+    Color(0xFF4DD0E1),
+  ];
 
   CompassPoint get _direction => CompassDirections.fromHeading(_heading);
   bool get _hasFreshSensorUpdate =>
@@ -291,6 +298,7 @@ class _FlowScreenState extends State<FlowScreen> {
       final compassBytes = compassAsset.buffer.asUint8List();
 
       const canvasSize = 420.0;
+      const dialSize = canvasSize - 20.0;
       final aspectRatio =
           _layoutImageSize == null || _layoutImageSize!.height == 0
           ? 1.0
@@ -299,6 +307,8 @@ class _FlowScreenState extends State<FlowScreen> {
           canvasSize / math.sqrt((aspectRatio * aspectRatio) + 1);
       final imageWidth = imageHeight * aspectRatio;
       final effectiveScale = math.min(_scale, 1.0);
+      final pdfImageRotation = -_rotation * math.pi;
+      final pdfDialRotation = _heading * math.pi / 180;
       final manualOffset = Offset(
         _offsetX * canvasSize * 0.25,
         _offsetY * canvasSize * 0.25,
@@ -309,7 +319,7 @@ class _FlowScreenState extends State<FlowScreen> {
           : _rotatedOffset(
               dx: (0.5 - selectedCenter.dx) * imageWidth * effectiveScale,
               dy: (0.5 - selectedCenter.dy) * imageHeight * effectiveScale,
-              angle: _rotation * math.pi,
+              angle: pdfImageRotation,
             );
       final imageOffset = manualOffset + autoCenterOffset;
 
@@ -329,20 +339,31 @@ class _FlowScreenState extends State<FlowScreen> {
                   pw.Transform.translate(
                     offset: PdfPoint(imageOffset.dx, imageOffset.dy),
                     child: pw.Transform.rotate(
-                      angle: _rotation * math.pi,
+                      angle: pdfImageRotation,
                       child: pw.Transform.scale(
                         scale: effectiveScale,
-                        child: pw.Image(
-                          roomImage,
-                          width: imageWidth,
-                          height: imageHeight,
-                          fit: pw.BoxFit.contain,
+                        child: pw.Opacity(
+                          opacity: 0.72,
+                          child: pw.Image(
+                            roomImage,
+                            width: imageWidth,
+                            height: imageHeight,
+                            fit: pw.BoxFit.contain,
+                          ),
                         ),
                       ),
                     ),
                   ),
-                  pw.Positioned.fill(
-                    child: pw.Image(compassImage, fit: pw.BoxFit.contain),
+                  pw.Center(
+                    child: pw.Transform.rotate(
+                      angle: pdfDialRotation,
+                      child: pw.Image(
+                        compassImage,
+                        width: dialSize,
+                        height: dialSize,
+                        fit: pw.BoxFit.contain,
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -594,15 +615,25 @@ class _FlowScreenState extends State<FlowScreen> {
 
   void _showMessage(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    if (_stepIndex == 4) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        duration: const Duration(milliseconds: 1300),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final accent = _stepAccents[_stepIndex];
     return Scaffold(
-      appBar: AppBar(title: Text(_steps[_stepIndex]), centerTitle: true),
+      appBar: AppBar(
+        title: Text(_steps[_stepIndex]),
+        centerTitle: true,
+        backgroundColor: accent.withValues(alpha: 0.16),
+        surfaceTintColor: Colors.transparent,
+      ),
       body: Container(
         decoration: const BoxDecoration(
           gradient: LinearGradient(
@@ -639,6 +670,7 @@ class _FlowScreenState extends State<FlowScreen> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: FilledButton(
+                        style: FilledButton.styleFrom(backgroundColor: accent),
                         onPressed: _stepIndex == _steps.length - 1
                             ? null
                             : _nextStep,
@@ -675,18 +707,29 @@ class _FlowScreenState extends State<FlowScreen> {
   }
 
   Widget _buildCalibrationStep() {
+    final accent = _stepAccents[0];
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(18),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            _buildStepBanner(
+              title: 'Calibration',
+              subtitle: 'Prepare sensor and lock stable heading data.',
+              icon: Icons.sensors_rounded,
+              accent: accent,
+            ),
+            const SizedBox(height: 14),
             const Text(
               'Move your phone in a figure-8 pattern to calibrate sensor response.',
               style: TextStyle(color: Colors.white70),
             ),
             const SizedBox(height: 18),
-            LinearProgressIndicator(value: _hasFreshSensorUpdate ? 1 : 0.12),
+            LinearProgressIndicator(
+              value: _hasFreshSensorUpdate ? 1 : 0.12,
+              color: accent,
+            ),
             const SizedBox(height: 10),
             Text(
               _hasFreshSensorUpdate
@@ -703,6 +746,7 @@ class _FlowScreenState extends State<FlowScreen> {
               child: FilledButton.icon(
                 onPressed: _detectDirectionFromSensor,
                 icon: const Icon(Icons.tune_rounded),
+                style: FilledButton.styleFrom(backgroundColor: accent),
                 label: const Text('Check Sensor Calibration'),
               ),
             ),
@@ -713,8 +757,16 @@ class _FlowScreenState extends State<FlowScreen> {
   }
 
   Widget _buildMainCompassStep() {
+    final accent = _stepAccents[3];
     return Column(
       children: [
+        _buildStepBanner(
+          title: 'Main Compass',
+          subtitle: 'Live orientation preview with room plan overlay.',
+          icon: Icons.explore_rounded,
+          accent: accent,
+        ),
+        const SizedBox(height: 10),
         Expanded(
           child: LayoutBuilder(
             builder: (context, constraints) {
@@ -760,17 +812,20 @@ class _FlowScreenState extends State<FlowScreen> {
   }
 
   Widget _buildInsertImageStep() {
+    final accent = _stepAccents[1];
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(18),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Insert Image',
-              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+            _buildStepBanner(
+              title: 'Insert Image',
+              subtitle: 'Upload a floor plan before alignment.',
+              icon: Icons.add_photo_alternate_rounded,
+              accent: accent,
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             const Text(
               'Upload your room/floor layout to align against compass direction.',
               style: TextStyle(color: Colors.white70),
@@ -808,6 +863,7 @@ class _FlowScreenState extends State<FlowScreen> {
               child: FilledButton.icon(
                 onPressed: _isPickingImage ? null : _pickImage,
                 icon: const Icon(Icons.add_photo_alternate_rounded),
+                style: FilledButton.styleFrom(backgroundColor: accent),
                 label: Text(
                   _isPickingImage
                       ? 'Opening Gallery...'
@@ -822,8 +878,16 @@ class _FlowScreenState extends State<FlowScreen> {
   }
 
   Widget _buildAlignImageStep() {
+    final accent = _stepAccents[2];
     return Column(
       children: [
+        _buildStepBanner(
+          title: 'Align Image',
+          subtitle: 'Mark 4 corners, then refine with rotation and scale.',
+          icon: Icons.architecture_rounded,
+          accent: accent,
+        ),
+        const SizedBox(height: 8),
         Expanded(
           child: _layoutImage == null
               ? ClipRRect(
@@ -907,15 +971,18 @@ class _FlowScreenState extends State<FlowScreen> {
   }
 
   Widget _buildSaveShareStep() {
+    final accent = _stepAccents[4];
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(18),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Save / Share Layout',
-              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+            _buildStepBanner(
+              title: 'Save / Share Layout',
+              subtitle: 'Generate PDF and share aligned result.',
+              icon: Icons.ios_share_rounded,
+              accent: accent,
             ),
             const SizedBox(height: 8),
             Text(
@@ -952,6 +1019,7 @@ class _FlowScreenState extends State<FlowScreen> {
               child: FilledButton.icon(
                 onPressed: _isExportingPdf ? null : _saveAndSharePdf,
                 icon: const Icon(Icons.save_rounded),
+                style: FilledButton.styleFrom(backgroundColor: accent),
                 label: const Text('Save + Share PDF'),
               ),
             ),
@@ -986,6 +1054,67 @@ class _FlowScreenState extends State<FlowScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildStepBanner({
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required Color accent,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        gradient: LinearGradient(
+          colors: [
+            accent.withValues(alpha: 0.34),
+            accent.withValues(alpha: 0.1),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        border: Border.all(color: accent.withValues(alpha: 0.55)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: 0.2),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, color: accent),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          Text(
+            '${_stepIndex + 1}/${_steps.length}',
+            style: TextStyle(color: accent, fontWeight: FontWeight.w700),
+          ),
+        ],
       ),
     );
   }

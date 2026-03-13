@@ -36,7 +36,8 @@ class AlignmentCompassStage extends StatefulWidget {
 
 class _AlignmentCompassStageState extends State<AlignmentCompassStage> {
   static const double _dragHitRadiusPx = 30;
-  static const double _secondaryClickYOffsetPx = 8;
+  static const double _magnifierDiameter = 118;
+  static const double _magnifierZoom = 2.2;
   int? _draggingManualPointIndex;
   Offset? _touchCursorLocal;
 
@@ -56,6 +57,50 @@ class _AlignmentCompassStageState extends State<AlignmentCompassStage> {
       local.dx.clamp(0.0, stageSide),
       local.dy.clamp(0.0, stageSide),
     );
+  }
+
+  Offset _rotateOffset(Offset value, double angle) {
+    final cosA = math.cos(angle);
+    final sinA = math.sin(angle);
+    return Offset(
+      (value.dx * cosA) - (value.dy * sinA),
+      (value.dx * sinA) + (value.dy * cosA),
+    );
+  }
+
+  Offset _constrainToImagePlane({
+    required Offset local,
+    required double stageSide,
+    required double imageWidth,
+    required double imageHeight,
+    required double effectiveScale,
+    required Offset translate,
+    required double rotationAngle,
+  }) {
+    final center = Offset(stageSide * 0.5, stageSide * 0.5);
+    final clampedStageLocal = _clampedLocal(local, stageSide);
+    final shifted = clampedStageLocal - center - translate;
+    final unrotated = _rotateOffset(shifted, -rotationAngle);
+    final localImage = Offset(
+      unrotated.dx / effectiveScale,
+      unrotated.dy / effectiveScale,
+    );
+
+    final halfW = imageWidth * 0.5;
+    final halfH = imageHeight * 0.5;
+    final constrainedImage = Offset(
+      localImage.dx.clamp(-halfW, halfW),
+      localImage.dy.clamp(-halfH, halfH),
+    );
+
+    final rerotated = _rotateOffset(
+      Offset(
+        constrainedImage.dx * effectiveScale,
+        constrainedImage.dy * effectiveScale,
+      ),
+      rotationAngle,
+    );
+    return center + translate + rerotated;
   }
 
   int? _findNearestIndex(List<Offset> points, Offset local, double stageSide) {
@@ -79,6 +124,120 @@ class _AlignmentCompassStageState extends State<AlignmentCompassStage> {
     return nearestIndex;
   }
 
+  Widget _buildImageLayer({
+    required double imageWidth,
+    required double imageHeight,
+    required double effectiveScale,
+    required Offset translate,
+  }) {
+    return Transform.translate(
+      offset: translate,
+      child: Transform.rotate(
+        angle: widget.rotationTurns * math.pi,
+        child: Transform.scale(
+          scale: effectiveScale,
+          child: Image.file(
+            File(widget.imagePath),
+            width: imageWidth,
+            height: imageHeight,
+            fit: BoxFit.contain,
+            opacity: const AlwaysStoppedAnimation(0.78),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMagnifier({
+    required double stageSide,
+    required Size stageSize,
+    required double imageWidth,
+    required double imageHeight,
+    required double effectiveScale,
+    required Offset translate,
+  }) {
+    final focus = _touchCursorLocal;
+    if (focus == null) return const SizedBox.shrink();
+    final clampedFocus = _clampedLocal(focus, stageSide);
+    return Positioned(
+      top: 8,
+      left: 0,
+      right: 0,
+      child: IgnorePointer(
+        child: Center(
+          child: Container(
+            width: _magnifierDiameter,
+            height: _magnifierDiameter,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: const Color(0xFFEAF8FF), width: 2),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x55000000),
+                  blurRadius: 10,
+                  offset: Offset(0, 4),
+                ),
+              ],
+            ),
+            child: ClipOval(
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  ColoredBox(
+                    color: const Color(0xAA0D1B2A),
+                    child: Transform.scale(
+                      scale: _magnifierZoom,
+                      child: Transform.translate(
+                        offset: Offset(
+                          (stageSide * 0.5) - clampedFocus.dx,
+                          (stageSide * 0.5) - clampedFocus.dy,
+                        ),
+                        child: SizedBox(
+                          width: stageSide,
+                          height: stageSide,
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              _buildImageLayer(
+                                imageWidth: imageWidth,
+                                imageHeight: imageHeight,
+                                effectiveScale: effectiveScale,
+                                translate: translate,
+                              ),
+                              CustomPaint(
+                                size: stageSize,
+                                painter: _AlignmentOverlayPainter(
+                                  manualPoints: widget.manualPoints,
+                                  activePointIndex: _draggingManualPointIndex,
+                                  touchCursorLocal: null,
+                                  showGuideText: false,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Container(
+                    width: 2,
+                    height: 22,
+                    color: const Color(0xFFFFD166),
+                  ),
+                  Container(
+                    width: 22,
+                    height: 2,
+                    color: const Color(0xFFFFD166),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
@@ -93,6 +252,7 @@ class _AlignmentCompassStageState extends State<AlignmentCompassStage> {
             stageSide / math.sqrt((aspectRatio * aspectRatio) + 1);
         final imageWidth = imageHeight * aspectRatio;
         final effectiveScale = math.min(widget.scale, 1.0);
+        final rotationAngle = widget.rotationTurns * math.pi;
         final manualTranslate = Offset(
           widget.offsetX * stageSide * 0.25,
           widget.offsetY * stageSide * 0.25,
@@ -105,31 +265,53 @@ class _AlignmentCompassStageState extends State<AlignmentCompassStage> {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTapDown: (details) {
-              final local = _clampedLocal(details.localPosition, stageSide);
-              final nearestManual = _findNearestIndex(
-                widget.manualPoints,
-                local,
+              final touchLocal = _clampedLocal(
+                details.localPosition,
                 stageSide,
               );
-              setState(() => _touchCursorLocal = local);
-              if (nearestManual != null) return;
-              widget.onPointSelected(_normalizedFromLocal(local, stageSide));
-            },
-            onSecondaryTapDown: (details) {
-              final belowCursor = _clampedLocal(
-                details.localPosition +
-                    const Offset(0, _secondaryClickYOffsetPx),
-                stageSide,
+              final constrainedLocal = _constrainToImagePlane(
+                local: touchLocal,
+                stageSide: stageSide,
+                imageWidth: imageWidth,
+                imageHeight: imageHeight,
+                effectiveScale: effectiveScale,
+                translate: translate,
+                rotationAngle: rotationAngle,
               );
               final nearestManual = _findNearestIndex(
                 widget.manualPoints,
-                belowCursor,
+                touchLocal,
                 stageSide,
               );
-              setState(() => _touchCursorLocal = belowCursor);
+              setState(() => _touchCursorLocal = touchLocal);
               if (nearestManual != null) return;
               widget.onPointSelected(
-                _normalizedFromLocal(belowCursor, stageSide),
+                _normalizedFromLocal(constrainedLocal, stageSide),
+              );
+            },
+            onSecondaryTapDown: (details) {
+              final touchLocal = _clampedLocal(
+                details.localPosition,
+                stageSide,
+              );
+              final constrainedLocal = _constrainToImagePlane(
+                local: touchLocal,
+                stageSide: stageSide,
+                imageWidth: imageWidth,
+                imageHeight: imageHeight,
+                effectiveScale: effectiveScale,
+                translate: translate,
+                rotationAngle: rotationAngle,
+              );
+              final nearestManual = _findNearestIndex(
+                widget.manualPoints,
+                touchLocal,
+                stageSide,
+              );
+              setState(() => _touchCursorLocal = touchLocal);
+              if (nearestManual != null) return;
+              widget.onPointSelected(
+                _normalizedFromLocal(constrainedLocal, stageSide),
               );
             },
             onTapUp: (_) {
@@ -139,21 +321,46 @@ class _AlignmentCompassStageState extends State<AlignmentCompassStage> {
               setState(() => _touchCursorLocal = null);
             },
             onPanStart: (details) {
-              setState(() => _touchCursorLocal = details.localPosition);
+              final touchLocal = _clampedLocal(
+                details.localPosition,
+                stageSide,
+              );
+              final constrainedLocal = _constrainToImagePlane(
+                local: touchLocal,
+                stageSide: stageSide,
+                imageWidth: imageWidth,
+                imageHeight: imageHeight,
+                effectiveScale: effectiveScale,
+                translate: translate,
+                rotationAngle: rotationAngle,
+              );
+              setState(() => _touchCursorLocal = touchLocal);
               _draggingManualPointIndex = _findNearestIndex(
                 widget.manualPoints,
-                details.localPosition,
+                constrainedLocal,
                 stageSide,
               );
             },
             onPanUpdate: (details) {
-              final local = details.localPosition;
-              setState(() => _touchCursorLocal = local);
+              final touchLocal = _clampedLocal(
+                details.localPosition,
+                stageSide,
+              );
+              final constrainedLocal = _constrainToImagePlane(
+                local: touchLocal,
+                stageSide: stageSide,
+                imageWidth: imageWidth,
+                imageHeight: imageHeight,
+                effectiveScale: effectiveScale,
+                translate: translate,
+                rotationAngle: rotationAngle,
+              );
+              setState(() => _touchCursorLocal = touchLocal);
               final index = _draggingManualPointIndex;
               if (index == null) return;
               widget.onPointUpdated(
                 index,
-                _normalizedFromLocal(local, stageSide),
+                _normalizedFromLocal(constrainedLocal, stageSide),
               );
             },
             onPanEnd: (_) {
@@ -162,24 +369,20 @@ class _AlignmentCompassStageState extends State<AlignmentCompassStage> {
                 _touchCursorLocal = null;
               });
             },
+            onPanCancel: () {
+              setState(() {
+                _draggingManualPointIndex = null;
+                _touchCursorLocal = null;
+              });
+            },
             child: Stack(
               alignment: Alignment.center,
               children: [
-                Transform.translate(
-                  offset: translate,
-                  child: Transform.rotate(
-                    angle: widget.rotationTurns * math.pi,
-                    child: Transform.scale(
-                      scale: effectiveScale,
-                      child: Image.file(
-                        File(widget.imagePath),
-                        width: imageWidth,
-                        height: imageHeight,
-                        fit: BoxFit.contain,
-                        opacity: const AlwaysStoppedAnimation(0.78),
-                      ),
-                    ),
-                  ),
+                _buildImageLayer(
+                  imageWidth: imageWidth,
+                  imageHeight: imageHeight,
+                  effectiveScale: effectiveScale,
+                  translate: translate,
                 ),
                 CustomPaint(
                   size: stageSize,
@@ -188,6 +391,14 @@ class _AlignmentCompassStageState extends State<AlignmentCompassStage> {
                     activePointIndex: _draggingManualPointIndex,
                     touchCursorLocal: _touchCursorLocal,
                   ),
+                ),
+                _buildMagnifier(
+                  stageSide: stageSide,
+                  stageSize: stageSize,
+                  imageWidth: imageWidth,
+                  imageHeight: imageHeight,
+                  effectiveScale: effectiveScale,
+                  translate: translate,
                 ),
               ],
             ),
@@ -203,11 +414,13 @@ class _AlignmentOverlayPainter extends CustomPainter {
     required this.manualPoints,
     required this.activePointIndex,
     required this.touchCursorLocal,
+    this.showGuideText = true,
   });
 
   final List<Offset> manualPoints;
   final int? activePointIndex;
   final Offset? touchCursorLocal;
+  final bool showGuideText;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -234,7 +447,9 @@ class _AlignmentOverlayPainter extends CustomPainter {
       textDirection: TextDirection.ltr,
     )..layout(maxWidth: size.width - 24);
 
-    guideText.paint(canvas, const Offset(12, 12));
+    if (showGuideText) {
+      guideText.paint(canvas, const Offset(12, 12));
+    }
 
     final markerPaint = Paint()..color = const Color(0xFF1FC8FF);
     final linePaint = Paint()
